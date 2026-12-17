@@ -1,0 +1,32 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# audio + caches (large, regenerable, may contain copyrighted material)
+cache/
+*.mp3
+*.wav
+*.db
+
+# secrets / local config
+.env
+
+# node tooling (only used for testing, not required to run)
+node_modules/
+
+# test fixtures
+test_tone.wav
+test_7th.wav
+
+# HuggingFace / torch model caches inside the project
+.cache/
+*.pt
+hf_cache/
+
+# editor / OS cruft
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
