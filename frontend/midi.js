@@ -188,6 +188,7 @@
   const sustained = new Set();   // kept sounding by the pedal
   let pedalDown = false;
   const noteListeners = [];   // docked-piano subscribers (called from render)
+  let windowPointerBound = false;  // makeKeyboard's window listener, once
 
   // ---------------------------------------------------------------------------
   // DOM helpers -- all elements are created by init() into #midiPanel
@@ -203,8 +204,10 @@
   const compactControls = [];
 
   function status(text, kind) {
-    PANEL.status.textContent = text;
-    PANEL.status.className = "midi-status " + (kind || "");
+    if (PANEL.status) {   // init() may not have run yet (compact-only use)
+      PANEL.status.textContent = text;
+      PANEL.status.className = "midi-status " + (kind || "");
+    }
     for (const c of compactControls) {
       c.statusEl.textContent = text;
       c.statusEl.className = "midi-status " + (kind || "");
@@ -224,36 +227,42 @@
   function refreshDeviceList() {
     if (!midiAccess) return;
     const inputs = [...midiAccess.inputs.values()];
-    PANEL.deviceSel.innerHTML = "";
-    if (inputs.length === 0) {
-      const opt = document.createElement("option");
-      opt.textContent = "(没有检测到 MIDI 设备)";
-      opt.value = "";
-      PANEL.deviceSel.appendChild(opt);
-      PANEL.deviceSel.disabled = true;
-      return;
+    // compact-only mode (init() not run yet): skip the panel DOM updates
+    if (PANEL.deviceSel) {
+      PANEL.deviceSel.innerHTML = "";
+      if (inputs.length === 0) {
+        const opt = document.createElement("option");
+        opt.textContent = "(没有检测到 MIDI 设备)";
+        opt.value = "";
+        PANEL.deviceSel.appendChild(opt);
+        PANEL.deviceSel.disabled = true;
+      } else {
+        PANEL.deviceSel.disabled = false;
+        for (const inp of inputs) {
+          const opt = document.createElement("option");
+          opt.value = inp.id;
+          opt.textContent = inp.name || inp.id;
+          PANEL.deviceSel.appendChild(opt);
+        }
+        // show the current selection
+        if (activeInput && inputs.some(i => i.id === activeInput.id)) {
+          PANEL.deviceSel.value = activeInput.id;
+        }
+      }
     }
-    PANEL.deviceSel.disabled = false;
-    for (const inp of inputs) {
-      const opt = document.createElement("option");
-      opt.value = inp.id;
-      opt.textContent = inp.name || inp.id;
-      PANEL.deviceSel.appendChild(opt);
-    }
-    // auto-reconnect to remembered device if present
+    // auto-reconnect to remembered device if present and nothing is active
     const remembered = localStorage.getItem("midiDeviceId");
-    if (remembered && inputs.some(i => i.id === remembered)) {
-      PANEL.deviceSel.value = remembered;
+    if (!activeInput && remembered && inputs.some(i => i.id === remembered)) {
       connectTo(remembered);
     } else if (activeInput) {
-      if (inputs.some(i => i.id === activeInput.id)) {
-        PANEL.deviceSel.value = activeInput.id;
-      } else {
+      if (!inputs.some(i => i.id === activeInput.id)) {
         // our device was unplugged
         disconnectInput();
         status("设备已断开，请重新选择", "");
+        syncCompact();
       }
     }
+    setDiag(inputs);
   }
 
   function connectTo(id) {
@@ -373,7 +382,8 @@
     svg.style.maxWidth = "100%";
 
     // optional interactive keys (same code path as real MIDI input)
-    if (opts.interactive) {
+    if (opts.interactive && !windowPointerBound) {
+      windowPointerBound = true;  // one window listener forever (re-inits leak)
       let simNote = null;
       svg.onpointerdown = e => {
         const t = e.target.dataset && e.target.dataset.note;
@@ -384,6 +394,15 @@
       window.addEventListener("pointerup", () => {
         if (simNote !== null) { noteOff(simNote); simNote = null; }
       });
+    } else if (opts.interactive) {
+      // re-init: rebind only the pointerdown on this (new) svg
+      let simNote = null;
+      svg.onpointerdown = e => {
+        const t = e.target.dataset && e.target.dataset.note;
+        if (t === undefined) return;
+        simNote = parseInt(t, 10);
+        noteOn(simNote);
+      };
     }
     return els;
   }
@@ -705,10 +724,19 @@
   // init -- called from index.html after DOM ready
   // ---------------------------------------------------------------------------
 
-  function init() {
-    const root = document.getElementById("midiPanel");
-    if (!root) return;
+  let inited = false;  // init() is idempotent across view remounts
 
+  function init(rootArg) {
+    const root = rootArg || document.getElementById("midiPanel");
+    if (!root) {
+      console.warn("[midi] init(): #midiPanel not in the DOM yet");
+      return;
+    }
+    // Re-running init on a remount must not double-bind: listeners live on
+    // the freshly re-created elements (innerHTML reset below), but the
+    // window-level pointerup listener from a previous init would leak.
+    // window.addEventListener("pointerup") is added inside makeKeyboard
+    // (interactive) -- buildKeyboard is called below; guard with `inited`.
     root.innerHTML = `
       <button id="midiToggle" class="pbtn">🎹 MIDI</button>
       <div id="midiBody" style="display:none">
@@ -724,6 +752,7 @@
             <option value="88">88 键</option>
           </select>
           <span id="midiStatus" class="midi-status"></span>
+          <span id="midiDiag" class="midi-status" style="font-size:11px;width:100%"></span>
         </div>
         <div class="midi-row">
           <span class="glabel">练习模式</span>
@@ -798,7 +827,8 @@
       status("此浏览器不支持 Web MIDI（请使用 Chrome 或 Edge）", "err");
       PANEL.connectBtn.disabled = true;
     } else {
-      PANEL.connectBtn.addEventListener("click", () => requestAndConnect());
+      PANEL.connectBtn.addEventListener("click", () =>
+        requestAndConnect().catch(err => recordError("panel click", err)));
     }
 
     PANEL.deviceSel.addEventListener("change", () => {
@@ -809,26 +839,66 @@
     setupPracticeControls();
     updatePracticeUI();
     render();
+    // if a connection already exists (compact control connected first),
+    // show it in the freshly mounted panel
+    if (activeInput) {
+      status(`已连接：${activeInput.name || activeInput.id}`, "ok");
+      if (PANEL.deviceSel) PANEL.deviceSel.value = activeInput.id;
+    }
+    if (midiAccess) setDiag([...midiAccess.inputs.values()]);
     syncCompact();
+  }
+
+  // ---- connect flow diagnostics (visible next to the status) ---------------
+  let lastError = "";
+
+  function setDiag(inputs) {
+    const names = inputs ? inputs.map(i => i.name || i.id).join(", ") : "";
+    const text = `输入端口：${inputs ? inputs.length : 0}${names ? `（${names}）` : ""}` +
+                 (lastError ? ` | 上次错误：${lastError}` : "");
+    // full panel diagnostics line
+    const d = document.getElementById("midiDiag");
+    if (d) d.textContent = text;
+    // compact controls' diagnostics
+    for (const c of compactControls) {
+      if (c.diagEl) c.diagEl.textContent = text;
+    }
+  }
+
+  function recordError(where, err) {
+    lastError = `${where}: ${err && (err.name || "")} ${err && err.message || err}`;
+    console.error("[midi]", lastError);
+    setDiag(midiAccess ? [...midiAccess.inputs.values()] : null);
   }
 
   // shared connect flow (full panel button AND compact controls both use it)
   async function requestAndConnect() {
+    console.log("[midi] requestAndConnect() start, activeInput =", activeInput);
     try {
       midiAccess = await navigator.requestMIDIAccess();
-    } catch {
-      status("MIDI 权限被拒绝", "err");
+      console.log("[midi] requestMIDIAccess resolved:",
+        midiAccess.inputs ? midiAccess.inputs.size : "?", "input(s)");
+    } catch (err) {
+      recordError("requestMIDIAccess", err);
+      status(`MIDI 访问失败：${err && err.name ? err.name : "错误"}——${err && err.message || ""}`, "err");
       return;
     }
     midiAccess.onstatechange = refreshDeviceList;
     refreshDeviceList();
+    const inputs = [...midiAccess.inputs.values()];
+    setDiag(inputs);
     if (!activeInput) {
-      const inputs = [...midiAccess.inputs.values()];
       if (inputs.length === 0) {
         status("未检测到 MIDI 设备（提示：USB 连接后打开钢琴电源）", "err");
       } else {
-        connectTo(inputs[0].id);
-        if (PANEL.deviceSel) PANEL.deviceSel.value = inputs[0].id;
+        // remembered device first; fall back to the first available input.
+        // NO name filtering: any input is accepted.
+        const remembered = localStorage.getItem("midiDeviceId");
+        const target = inputs.find(i => i.id === remembered) || inputs[0];
+        console.log("[midi] connecting to:", target.name || target.id,
+          "(remembered:", remembered, ")");
+        connectTo(target.id);
+        if (PANEL.deviceSel) PANEL.deviceSel.value = target.id;
       }
     }
     syncCompact();
@@ -848,6 +918,7 @@
       <button class="pbtn compact-connect">连接 MIDI</button>
       <span class="midi-status compact-device" style="min-width:120px"></span>
       <span class="midi-status compact-state"></span>
+      <span class="midi-status compact-diag" style="font-size:11px;width:100%"></span>
       <label class="glabel" style="margin-left:6px">MIDI 延迟</label>
       <input class="compact-latency" type="range" min="-100" max="200" step="10">
       <span class="val compact-latency-val">0ms</span>`;
@@ -855,6 +926,7 @@
       connectBtn: container.querySelector(".compact-connect"),
       deviceEl: container.querySelector(".compact-device"),
       statusEl: container.querySelector(".compact-state"),
+      diagEl: container.querySelector(".compact-diag"),
       latSlider: container.querySelector(".compact-latency"),
       latVal: container.querySelector(".compact-latency-val"),
     };
@@ -867,12 +939,23 @@
     } else {
       c.connectBtn.addEventListener("click", () => {
         if (activeInput) disconnectCompact();
-        else requestAndConnect();
+        else requestAndConnect().catch(err => recordError("compact click", err));
       });
     }
     // latency slider binds the SAME practice.latencyMs state as the panel's
     c.latSlider.value = String(practice.latencyMs);
     c.latVal.textContent = `${practice.latencyMs}ms`;
+    // sync the CURRENT connection state + diagnostics on mount (a compact
+    // control mounted after a connection was made must show it immediately)
+    if (activeInput) {
+      c.statusEl.textContent = `已连接：${activeInput.name || activeInput.id}`;
+      c.statusEl.className = "midi-status ok";
+    }
+    if (lastError || midiAccess) {
+      c.diagEl.textContent = `输入端口：${midiAccess ? midiAccess.inputs.size : 0}` +
+        (midiAccess ? `（${[...midiAccess.inputs.values()].map(i => i.name || i.id).join(", ")}）` : "") +
+        (lastError ? ` | 上次错误：${lastError}` : "");
+    }
     c.latSlider.addEventListener("input", () => {
       practice.latencyMs = parseInt(c.latSlider.value, 10);
       c.latVal.textContent = `${practice.latencyMs}ms`;

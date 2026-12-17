@@ -577,6 +577,11 @@ window.FullView = (() => {
   return {
     el,
     mount() {
+      // the MIDI panel lives in THIS view's DOM; midi.js init() binds to it.
+      // Call it on every mount (idempotent: re-binds to the live elements).
+      if (window.MidiPanel && window.MidiPanel.init) {
+        window.MidiPanel.init(document.getElementById("midiPanel"));
+      }
       if (!active) {
         active = true;
         // move the shared audio element into this view (keeps playing)

@@ -45,7 +45,8 @@ App.MidiPanelBridge.refreshLive = function () {
 <script src="/views/focus.js"></script>
 <script>
 (() => {
-  if (window.MidiPanel) window.MidiPanel.init();
+  // NOTE: MidiPanel.init() is NOT called here -- #midiPanel only exists once
+  // the Full view mounts; full.js calls init() in its mount() instead.
   AppShell.registerView("home", window.HomeView);
   AppShell.registerView("full", window.FullView);
   AppShell.registerView("focus", window.FocusView);
