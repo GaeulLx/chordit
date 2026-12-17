@@ -319,6 +319,7 @@ _STATIC_FILES = {
     "/views/home.js": ("views/home.js", "text/javascript"),
     "/views/full.js": ("views/full.js", "text/javascript"),
     "/views/focus.js": ("views/focus.js", "text/javascript"),
+    "/dock.js": ("dock.js", "text/javascript"),
 }
 
 

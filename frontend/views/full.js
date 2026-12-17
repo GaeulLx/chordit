@@ -54,6 +54,7 @@ window.FullView = (() => {
           <span class="glabel">和弦显示</span>
           <button id="simplifyFullBtn" class="pbtn active">完整</button>
           <button id="simplifyTriadBtn" class="pbtn">仅三和弦</button>
+          <button id="notesToggleBtn" class="pbtn" title="在格子里显示和弦音名">音名</button>
         </div>
         <div class="group">
           <span class="glabel">Capo</span>
@@ -63,6 +64,8 @@ window.FullView = (() => {
       </div>
 
       <div id="grid"></div>
+
+      <div id="dockSlot"></div>
 
       <div id="practiceSummary">
         <h3>🎹 练习成绩</h3>
@@ -350,6 +353,36 @@ window.FullView = (() => {
     });
   }
 
+  // notes display: note names of the DISPLAYED chord (transpose+simplify,
+  // capo ignored), spelled with the current sharp/flat setting
+  let showNotes = false;
+  try { showNotes = localStorage.getItem("cellShowNotes") === "on"; } catch {}
+  const notesToggleBtn = $("notesToggleBtn");
+
+  const SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const FLAT  = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const PC_OF = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6,
+                  G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
+
+  function chordNotesText(name) {
+    if (!showNotes || !window.ChordDiagrams) return "";
+    const tones = window.ChordDiagrams.chordTones(name);
+    if (!tones.length) return "";
+    const names = S().useFlats ? FLAT : SHARP;
+    return tones.map(t => names[PC_OF[t] ?? 0]).join(" ");
+  }
+
+  function renderNotesToggle() {
+    notesToggleBtn.classList.toggle("active", showNotes);
+  }
+  renderNotesToggle();
+  notesToggleBtn.addEventListener("click", () => {
+    showNotes = !showNotes;
+    try { localStorage.setItem("cellShowNotes", showNotes ? "on" : "off"); } catch {}
+    renderNotesToggle();
+    refreshGridText();
+  });
+
   function refreshGridText() {
     const st = S();
     st.segments.forEach((seg, i) => {
@@ -358,6 +391,8 @@ window.FullView = (() => {
       const { main, capoShape } = App.displayChord(seg.chord);
       let html = `<div class="chord">${App.escapeHtml(main)}</div>`;
       if (capoShape) html += `<div class="capo">${App.escapeHtml(capoShape)}</div>`;
+      const notesLine = chordNotesText(main);
+      if (notesLine) html += `<div class="notes">${App.escapeHtml(notesLine)}</div>`;
       html += `<div class="time">${App.fmtTime(seg.start)}</div>`;
       html += `<span class="dgicon" title="查看指法">♩</span>`;
       cell.innerHTML = html;
@@ -475,6 +510,15 @@ window.FullView = (() => {
       if (cur && !cur.classList.contains("n")) cur.classList.add("current");
       if (next && !next.classList.contains("n")) next.classList.add("next");
       lastHighlightIdx = idx;
+      // docked piano follows the current chord (same voicing fn as practice)
+      if (window.DockPiano) {
+        const curSeg = S().segments[idx];
+        const nxtSeg = S().segments[idx + 1];
+        const curName = curSeg ? App.displayChord(curSeg.chord).main : null;
+        const nxtName = nxtSeg ? App.displayChord(nxtSeg.chord).main : null;
+        window.DockPiano.setChords(
+          curName === "N" ? null : curName, nxtName === "N" ? null : nxtName);
+      }
     }
     const cur = cells[idx];
     const playing = !App.player.paused && !App.player.ended;
@@ -527,6 +571,9 @@ window.FullView = (() => {
   });
 
   // ---- view lifecycle ----
+  let dockRegistered = false, pianoBtn = null;
+  const dockSlot = $("dockSlot");
+
   return {
     el,
     mount() {
@@ -535,6 +582,24 @@ window.FullView = (() => {
         // move the shared audio element into this view (keeps playing)
         if (App.player.parentElement !== playerSlot) playerSlot.appendChild(App.player);
         playerSlot.style.display = "block";
+        // docked piano: registered once, default OFF in the full view
+        if (window.DockPiano && !dockRegistered) {
+          dockRegistered = true;
+          window.DockPiano.registerSlot("full", dockSlot);
+          window.DockPiano.listenMidi();
+          window.DockPiano.applyForView("full");
+          if (!pianoBtn) {
+            pianoBtn = document.createElement("button");
+            pianoBtn.className = "pbtn";
+            pianoBtn.textContent = "🎹 键盘";
+            pianoBtn.addEventListener("click", () => {
+              const vis = dockSlot.querySelector(".dock-wrap");
+              const on = vis && vis.style.display !== "none";
+              window.DockPiano.setVisible("full", !on);
+            });
+            el.querySelector("#practiceBar .group:last-child").appendChild(pianoBtn);
+          }
+        }
       }
       if (S().songId) {
         // ensure the toolbar reflects current state (e.g. after focus-view edits)

@@ -187,6 +187,7 @@
   const heldNotes = new Set();   // physically held keys
   const sustained = new Set();   // kept sounding by the pedal
   let pedalDown = false;
+  const noteListeners = [];   // docked-piano subscribers (called from render)
 
   // ---------------------------------------------------------------------------
   // DOM helpers -- all elements are created by init() into #midiPanel
@@ -294,16 +295,23 @@
   let keyboardSize = parseInt(localStorage.getItem("midiKeyboardSize") || "61", 10);
   let keyEls = new Map();  // midi note -> svg element
 
-  function buildKeyboard() {
+  /**
+   * Build an SVG piano keyboard into `svg`. Shared factory: the MIDI panel's
+   * interactive keyboard AND the docked chord-piano use the same renderer.
+   * @param {SVGElement} svg target
+   * @param {{onKeyDown?: (n:number)=>void, onKeyDownUp?: (n:number)=>void,
+   *          interactive?: boolean}} opts  pointer events (simulation path)
+   * @returns {Map<number, Element>} midi note -> rect element
+   */
+  function makeKeyboard(svg, opts = {}) {
     const [lo, hi] = KEY_RANGES[keyboardSize] || KEY_RANGES[61];
     const whiteKeys = [];
     for (let n = lo; n <= hi; n++) if (!isBlack(n)) whiteKeys.push(n);
     const WW = 24, WH = 100, BW = 14, BH = 62;
     const width = whiteKeys.length * WW;
 
-    // remove old
-    PANEL.svg.innerHTML = "";
-    keyEls = new Map();
+    svg.innerHTML = "";
+    const els = new Map();
 
     const svgNS = "http://www.w3.org/2000/svg";
     let wx = 0;
@@ -313,44 +321,49 @@
       r.setAttribute("width", WW - 1); r.setAttribute("height", WH);
       r.setAttribute("class", "key key-white");
       r.dataset.note = n;
-      PANEL.svg.appendChild(r);
-      keyEls.set(n, r);
-      // label C notes
+      svg.appendChild(r);
+      els.set(n, r);
       if (n % 12 === 0) {
         const t = document.createElementNS(svgNS, "text");
         t.setAttribute("x", wx + WW / 2); t.setAttribute("y", WH - 6);
         t.setAttribute("class", "key-label");
         t.textContent = noteName(n);
-        PANEL.svg.appendChild(t);
+        svg.appendChild(t);
       }
       wx += WW;
     }
     for (let n = lo; n <= hi; n++) {
       if (!isBlack(n)) continue;
-      // black key sits between the previous and next white key
       const px = whiteX(n, lo, whiteKeys);
       const r = document.createElementNS(svgNS, "rect");
       r.setAttribute("x", px - BW / 2); r.setAttribute("y", 0);
       r.setAttribute("width", BW); r.setAttribute("height", BH);
       r.setAttribute("class", "key key-black");
       r.dataset.note = n;
-      PANEL.svg.appendChild(r);
-      keyEls.set(n, r);
+      svg.appendChild(r);
+      els.set(n, r);
     }
-    PANEL.svg.setAttribute("viewBox", `0 0 ${width} ${WH}`);
-    PANEL.svg.style.maxWidth = "100%";
+    svg.setAttribute("viewBox", `0 0 ${width} ${WH}`);
+    svg.style.maxWidth = "100%";
 
-    // simulation: pointer down/up on keys = same code path as real MIDI
-    let simNote = null;
-    PANEL.svg.onpointerdown = e => {
-      const t = e.target.dataset && e.target.dataset.note;
-      if (t === undefined) return;
-      simNote = parseInt(t, 10);
-      noteOn(simNote);
-    };
-    window.addEventListener("pointerup", () => {
-      if (simNote !== null) { noteOff(simNote); simNote = null; }
-    });
+    // optional interactive keys (same code path as real MIDI input)
+    if (opts.interactive) {
+      let simNote = null;
+      svg.onpointerdown = e => {
+        const t = e.target.dataset && e.target.dataset.note;
+        if (t === undefined) return;
+        simNote = parseInt(t, 10);
+        noteOn(simNote);
+      };
+      window.addEventListener("pointerup", () => {
+        if (simNote !== null) { noteOff(simNote); simNote = null; }
+      });
+    }
+    return els;
+  }
+
+  function buildKeyboard() {
+    keyEls = makeKeyboard(PANEL.svg, { interactive: true });
   }
 
   function isBlack(n) {
@@ -389,6 +402,8 @@
         : "（未按任何键）";
     }
     practiceOnNotes();
+    // notify docked-piano subscribers (held notes changed)
+    for (const fn of noteListeners) fn(sounding);
   }
 
   // ---------------------------------------------------------------------------
@@ -556,21 +571,12 @@
   function showTargetKeys(targetName) {
     practice.targetHighlight.clear();
     if (!targetName || targetName === "N") { render(); return; }
-    const m = String(targetName).match(/^([A-G]#?)([^/]*)/);
-    if (!m) { render(); return; }
-    const NOTE_TO_PC = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6,
-                         G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
-    const Q = {
-      "": [0, 4, 7], "m": [0, 3, 7], "dim": [0, 3, 6], "aug": [0, 4, 8],
-      "sus2": [0, 2, 7], "sus4": [0, 5, 7],
-      "6": [0, 4, 7, 9], "m6": [0, 3, 7, 9],
-      "7": [0, 4, 7, 10], "maj7": [0, 4, 7, 11], "m7": [0, 3, 7, 10],
-      "mMaj7": [0, 3, 7, 11], "m7b5": [0, 3, 6, 10], "dim7": [0, 3, 6, 9],
-    };
-    const root = NOTE_TO_PC[m[1]];
-    const intervals = Q[m[2]];
-    if (root === undefined || !intervals) { render(); return; }
-    for (const iv of intervals) practice.targetHighlight.add((root + iv) % 12);
+    // SAME voicing function as the docked piano -> the two highlights can
+    // never disagree (requirement from Phase 11)
+    if (window.ChordDiagrams && window.ChordDiagrams.chordVoicing) {
+      const notes = window.ChordDiagrams.chordVoicing(targetName);
+      for (const n of notes) practice.targetHighlight.add(n % 12);
+    }
     render();
   }
 
@@ -803,5 +809,9 @@
     init, detectChord, matchChord, noteName,
     _noteOn: noteOn, _noteOff: noteOff,
     _testables: () => ({ detectChord, matchChord, noteName }),
+    // shared keyboard factory + live held-notes (docked piano uses these)
+    makeKeyboard,
+    heldNoteSet: () => new Set([...heldNotes, ...sustained]),
+    onNotesChanged: fn => { noteListeners.push(fn); },
   });
 })();

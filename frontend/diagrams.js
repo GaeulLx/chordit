@@ -48,6 +48,29 @@
     return intervals.map(iv => SHARP[(p.root + iv) % 12]);
   }
 
+  /**
+   * Compact close-position voicing for piano display, MIDI note numbers.
+   * Root lands near C3-C4; for slash chords the bass note is added one
+   * octave below the root. Single pure function so the docked piano and the
+   * MIDI practice target highlight can never disagree.
+   * @param {string} name chord name, e.g. "C", "Am", "G/B"
+   * @returns {number[]} MIDI notes, ascending; [] if unknown.
+   */
+  function chordVoicing(name) {
+    const p = parseChord(name);
+    if (!p) return [];
+    const intervals = QUALITY[p.quality];
+    if (!intervals) return [];
+    // root MIDI note: the C3(48)..B3(59) octave
+    const rootMidi = 48 + p.root;
+    const notes = intervals.map(iv => rootMidi + iv);
+    if (p.bass !== null && p.bass !== p.root) {
+      // slash bass: same pitch class, placed below the root
+      notes.unshift(rootMidi - 12 + ((p.bass - p.root + 12) % 12));
+    }
+    return notes.slice().sort((a, b) => a - b);
+  }
+
   // ---------------------------------------------------------------------------
   // Guitar shapes
   // ---------------------------------------------------------------------------
@@ -449,6 +472,6 @@
   // Public API
   // ---------------------------------------------------------------------------
   window.ChordDiagrams = {
-    chordTones, guitarShapes, ukuleleShapes, renderDiagram, parseChord,
+    chordTones, chordVoicing, guitarShapes, ukuleleShapes, renderDiagram, parseChord,
   };
 })();

@@ -12,12 +12,15 @@ window.FocusView = (() => {
 
     <div class="focus-stage">
       <div class="focus-current" id="focusCurrent">–</div>
+      <div class="focus-notes" id="focusNotes"></div>
       <div class="focus-next-row">
         <div class="focus-next" id="focusNext1"><span class="lbl">下一个</span>–</div>
         <div class="focus-next dim" id="focusNext2"><span class="lbl">之后</span>–</div>
       </div>
       <div class="focus-bar"><div class="fill" id="focusBarFill"></div></div>
     </div>
+
+    <div id="dockSlot"></div>
 
     <div class="focus-practice" id="focusPractice" style="display:none">
       <span>目标 <span class="tgt" id="focusTarget">-</span></span>
@@ -54,7 +57,9 @@ window.FocusView = (() => {
   const $ = id => el.querySelector("#" + id);
   const playerSlot = $("playerSlot");
   const currentEl = $("focusCurrent");
+  const notesEl = $("focusNotes");
   const next1El = $("focusNext1"), next2El = $("focusNext2");
+  const dockSlot = $("dockSlot");
   const barFill = $("focusBarFill");
   const playBtn = $("focusPlayBtn");
   const backBtn = $("focusBackBtn"), fwdBtn = $("focusFwdBtn");
@@ -70,6 +75,7 @@ window.FocusView = (() => {
   const S = () => App.state;
   let active = false;
   let lastIdx = -1;
+  let dockRegistered = false, pianoBtn = null;
 
   function chordNameAt(idx) {
     const seg = S().segments[idx];
@@ -78,6 +84,24 @@ window.FocusView = (() => {
     return { main: main === "N" ? "·" : main, capoShape };
   }
 
+  /** note names of a displayed chord, root first, sharp/flat aware */
+  function notesText(chordName) {
+    if (!chordName || chordName === "–" || chordName === "·" || chordName === "N") return "";
+    const CD = window.ChordDiagrams;
+    if (!CD) return "";
+    const tones = CD.chordTones(chordName);
+    if (!tones.length) return "";
+    const names = S().useFlats ? FLAT : SHARP;
+    const PC = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6,
+                 G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
+    return tones.map(t => {
+      const flat = names[PC[t] ?? 0];
+      return flat;
+    }).join("  ");
+  }
+  const SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const FLAT  = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+
   // ---- per-view ticker ----
   App.addTicker("focus", idx => {
     if (idx !== lastIdx) {
@@ -85,12 +109,22 @@ window.FocusView = (() => {
       const { main } = chordNameAt(idx);
       currentEl.textContent = main;
       currentEl.classList.toggle("nochord", main === "·");
+      notesEl.textContent = notesText(main);
       const n1 = chordNameAt(idx + 1);
       const n2 = chordNameAt(idx + 2);
-      next1El.innerHTML = `<span class="lbl">下一个</span>${App.escapeHtml(n1.main)}`;
-      next2El.innerHTML = `<span class="lbl">之后</span>${App.escapeHtml(n2.main)}`;
+      next1El.innerHTML =
+        `<span class="lbl">下一个</span>${App.escapeHtml(n1.main)}` +
+        (notesText(n1.main)
+          ? `<span class="focus-notes">${App.escapeHtml(notesText(n1.main))}</span>` : "");
+      next2El.innerHTML =
+        `<span class="lbl">之后</span>${App.escapeHtml(n2.main)}` +
+        (notesText(n2.main)
+          ? `<span class="focus-notes">${App.escapeHtml(notesText(n2.main))}</span>` : "");
       // practice target follows the current segment
       updatePracticeTarget(idx);
+      // docked piano: current + next chord notes
+      if (window.DockPiano) window.DockPiano.setChords(
+        main === "·" ? null : main, n1.main === "·" ? null : n1.main);
     }
     // progress bar
     const dur = App.player.duration || S().duration || 0;
@@ -208,6 +242,29 @@ window.FocusView = (() => {
       active = true;
       if (App.player.parentElement !== playerSlot) playerSlot.appendChild(App.player);
       playerSlot.style.display = "none";  // native player hidden; we have our own controls
+      // docked piano: large and ON by default in the focus view
+      if (window.DockPiano && !dockRegistered) {
+        dockRegistered = true;
+        window.DockPiano.registerSlot("focus", dockSlot);
+        window.DockPiano.listenMidi();
+      }
+      if (window.DockPiano) {
+        // per-view default: focus shows it unless the user turned it off
+        window.DockPiano.applyForView("focus");
+        // show piano toggle button in controls
+        if (!pianoBtn) {
+          pianoBtn = document.createElement("button");
+          pianoBtn.className = "pbtn";
+          pianoBtn.textContent = "🎹 键盘";
+          pianoBtn.addEventListener("click", () => {
+            const vis = dockSlot.querySelector(".dock-wrap");
+            const on = vis && vis.style.display !== "none";
+            window.DockPiano.setVisible("focus", !on);
+          });
+          const row = el.querySelector(".focus-controls");
+          row.appendChild(pianoBtn);
+        }
+      }
       refreshPracticeRow();
       updatePlayBtn();
       lastIdx = -1;
