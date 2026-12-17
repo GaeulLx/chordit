@@ -199,9 +199,26 @@
     return "requestMIDIAccess" in navigator;
   }
 
+  // compact controls (e.g. the Focus view) mirror the SAME connection state
+  const compactControls = [];
+
   function status(text, kind) {
     PANEL.status.textContent = text;
     PANEL.status.className = "midi-status " + (kind || "");
+    for (const c of compactControls) {
+      c.statusEl.textContent = text;
+      c.statusEl.className = "midi-status " + (kind || "");
+    }
+  }
+
+  function syncCompact() {
+    // reflect current connection into all compact controls
+    let deviceText = "(未连接)";
+    if (activeInput) deviceText = activeInput.name || activeInput.id;
+    for (const c of compactControls) {
+      c.deviceEl.textContent = deviceText;
+      c.connectBtn.textContent = activeInput ? "断开" : "连接 MIDI";
+    }
   }
 
   function refreshDeviceList() {
@@ -249,6 +266,15 @@
     selectedDeviceId = id;
     localStorage.setItem("midiDeviceId", id);
     status(`已连接：${inp.name || inp.id}`, "ok");
+    syncCompact();
+  }
+
+  function disconnectCompact() {
+    // user pressed 断开 on a compact control: drop the connection but keep
+    // the device remembered for quick reconnect
+    disconnectInput();
+    status("已断开", "");
+    syncCompact();
   }
 
   function disconnectInput() {
@@ -772,26 +798,7 @@
       status("此浏览器不支持 Web MIDI（请使用 Chrome 或 Edge）", "err");
       PANEL.connectBtn.disabled = true;
     } else {
-      PANEL.connectBtn.addEventListener("click", async () => {
-        try {
-          midiAccess = await navigator.requestMIDIAccess();
-        } catch {
-          status("MIDI 权限被拒绝", "err");
-          return;
-        }
-        midiAccess.onstatechange = refreshDeviceList;
-        refreshDeviceList();
-        if (!activeInput) {
-          const inputs = [...midiAccess.inputs.values()];
-          if (inputs.length === 0) {
-            status("未检测到 MIDI 设备（提示：USB 连接后打开钢琴电源）", "err");
-          } else {
-            // connect to the first one by default
-            connectTo(inputs[0].id);
-            PANEL.deviceSel.value = inputs[0].id;
-          }
-        }
-      });
+      PANEL.connectBtn.addEventListener("click", () => requestAndConnect());
     }
 
     PANEL.deviceSel.addEventListener("change", () => {
@@ -802,6 +809,80 @@
     setupPracticeControls();
     updatePracticeUI();
     render();
+    syncCompact();
+  }
+
+  // shared connect flow (full panel button AND compact controls both use it)
+  async function requestAndConnect() {
+    try {
+      midiAccess = await navigator.requestMIDIAccess();
+    } catch {
+      status("MIDI 权限被拒绝", "err");
+      return;
+    }
+    midiAccess.onstatechange = refreshDeviceList;
+    refreshDeviceList();
+    if (!activeInput) {
+      const inputs = [...midiAccess.inputs.values()];
+      if (inputs.length === 0) {
+        status("未检测到 MIDI 设备（提示：USB 连接后打开钢琴电源）", "err");
+      } else {
+        connectTo(inputs[0].id);
+        if (PANEL.deviceSel) PANEL.deviceSel.value = inputs[0].id;
+      }
+    }
+    syncCompact();
+  }
+
+  /**
+   * Mount a compact MIDI control (connect button, device name, status,
+   * latency slider) into a container. Shares the ONE MidiPanel connection:
+   * connecting here is the same requestMIDIAccess + connectTo; state changes
+   * are mirrored to every mounted control and the full panel.
+   */
+  function mountCompactControl(container) {
+    if (!container || container.dataset.midiCompact === "1") return;
+    container.dataset.midiCompact = "1";
+    container.className = "midi-row compact-midi";
+    container.innerHTML = `
+      <button class="pbtn compact-connect">连接 MIDI</button>
+      <span class="midi-status compact-device" style="min-width:120px"></span>
+      <span class="midi-status compact-state"></span>
+      <label class="glabel" style="margin-left:6px">MIDI 延迟</label>
+      <input class="compact-latency" type="range" min="-100" max="200" step="10">
+      <span class="val compact-latency-val">0ms</span>`;
+    const c = {
+      connectBtn: container.querySelector(".compact-connect"),
+      deviceEl: container.querySelector(".compact-device"),
+      statusEl: container.querySelector(".compact-state"),
+      latSlider: container.querySelector(".compact-latency"),
+      latVal: container.querySelector(".compact-latency-val"),
+    };
+    compactControls.push(c);
+
+    if (!midiSupported()) {
+      c.connectBtn.disabled = true;
+      c.statusEl.textContent = "浏览器不支持 Web MIDI";
+      c.statusEl.className = "midi-status err";
+    } else {
+      c.connectBtn.addEventListener("click", () => {
+        if (activeInput) disconnectCompact();
+        else requestAndConnect();
+      });
+    }
+    // latency slider binds the SAME practice.latencyMs state as the panel's
+    c.latSlider.value = String(practice.latencyMs);
+    c.latVal.textContent = `${practice.latencyMs}ms`;
+    c.latSlider.addEventListener("input", () => {
+      practice.latencyMs = parseInt(c.latSlider.value, 10);
+      c.latVal.textContent = `${practice.latencyMs}ms`;
+      try { localStorage.setItem("midiLatency", String(practice.latencyMs)); } catch {}
+      if (PANEL.latencyVal) {
+        PANEL.latencySlider.value = String(practice.latencyMs);
+        PANEL.latencyVal.textContent = `${practice.latencyMs}ms`;
+      }
+    });
+    syncCompact();
   }
 
   // extend the public API (created at the top of the IIFE)
@@ -811,6 +892,7 @@
     _testables: () => ({ detectChord, matchChord, noteName }),
     // shared keyboard factory + live held-notes (docked piano uses these)
     makeKeyboard,
+    mountCompactControl,
     heldNoteSet: () => new Set([...heldNotes, ...sustained]),
     onNotesChanged: fn => { noteListeners.push(fn); },
   });

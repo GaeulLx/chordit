@@ -10,6 +10,8 @@ window.FocusView = (() => {
   el.innerHTML = `
     <div id="playerSlot" style="display:none"></div>
 
+    <div class="midi-row compact-slot" id="compactMidiSlot"></div>
+
     <div class="focus-stage">
       <div class="focus-current" id="focusCurrent">–</div>
       <div class="focus-notes" id="focusNotes"></div>
@@ -56,6 +58,7 @@ window.FocusView = (() => {
 
   const $ = id => el.querySelector("#" + id);
   const playerSlot = $("playerSlot");
+  const compactMidiSlot = $("compactMidiSlot");
   const currentEl = $("focusCurrent");
   const notesEl = $("focusNotes");
   const next1El = $("focusNext1"), next2El = $("focusNext2");
@@ -242,6 +245,10 @@ window.FocusView = (() => {
       active = true;
       if (App.player.parentElement !== playerSlot) playerSlot.appendChild(App.player);
       playerSlot.style.display = "none";  // native player hidden; we have our own controls
+      // compact MIDI control: shares the ONE MidiPanel connection
+      if (window.MidiPanel && window.MidiPanel.mountCompactControl) {
+        window.MidiPanel.mountCompactControl(compactMidiSlot);
+      }
       // docked piano: large and ON by default in the focus view
       if (window.DockPiano && !dockRegistered) {
         dockRegistered = true;

@@ -4,11 +4,11 @@
  * ChordDiagrams.chordVoicing (same notes as the practice target highlight).
  *
  * Key colors:
- *   gold  = note of the CURRENT chord
- *   faint gold outline = note of the NEXT chord (toggle)
+ *   gold  = key of the current chord's ONE compact voicing (absolute notes)
+ *   faint gold outline = key of the next chord's voicing (toggle)
  *   blue  = physically pressed (MIDI input), not required by the chord
- *   green = pressed AND required
- *   red   = pressed but NOT in the chord
+ *   green = pressed AND its pitch class is in the chord (any octave)
+ *   red   = pressed, pitch class NOT in the chord
  */
 window.DockPiano = (() => {
   "use strict";
@@ -77,19 +77,25 @@ window.DockPiano = (() => {
     for (const [name, slot] of slots) {
       if (slot.wrap.style.display === "none" || !slot.keyEls) continue;
       for (const [n, el] of slot.keyEls) {
-        const pc = n % 12;
-        const inCurrent = currentNotes.has(pc);
-        const inNext = showNext && nextNotes.has(pc);
-        const pressed = pressedNotes.has(n);
-
         el.classList.remove("dock-cur", "dock-next", "dock-press",
                             "dock-both", "dock-wrong");
+        // target = the ONE compact voicing from chordVoicing() (absolute
+        // midi notes, e.g. G3 B3 D4 -- NOT the same pitch class in every
+        // octave)
+        const isTarget = currentNotes.has(n);
+        const isNextTarget = showNext && nextNotes.has(n);
+        const pressed = pressedNotes.has(n);
+
         if (pressed) {
-          if (inCurrent) el.classList.add("dock-both");
+          // pressed-key colouring is BY PITCH CLASS: any octave of a chord
+          // note counts as "required" for the green/red judgement
+          const pc = n % 12;
+          const chordPcs = new Set([...currentNotes].map(v => v % 12));
+          if (chordPcs.has(pc)) el.classList.add("dock-both");
           else el.classList.add("dock-wrong");
-        } else if (inCurrent) {
+        } else if (isTarget) {
           el.classList.add("dock-cur");
-        } else if (inNext) {
+        } else if (isNextTarget) {
           el.classList.add("dock-next");
         }
       }
@@ -99,14 +105,17 @@ window.DockPiano = (() => {
   // ---- updates from the app ------------------------------------------------
   /** currentChord / nextChord: DISPLAYED chord names (after transpose etc). */
   function setChords(currentChord, nextChord) {
+    // store the exact voicing MIDI notes (one compact voicing, not every
+    // octave) -- the paint() target highlight and the MIDI practice target
+    // both derive from the same chordVoicing() so they can never disagree
     currentNotes = new Set();
     nextNotes = new Set();
     const CD = window.ChordDiagrams;
     if (CD && currentChord && currentChord !== "N" && currentChord !== "·") {
-      for (const n of CD.chordVoicing(currentChord)) currentNotes.add(n % 12);
+      for (const n of CD.chordVoicing(currentChord)) currentNotes.add(n);
     }
     if (CD && nextChord && nextChord !== "N" && nextChord !== "·") {
-      for (const n of CD.chordVoicing(nextChord)) nextNotes.add(n % 12);
+      for (const n of CD.chordVoicing(nextChord)) nextNotes.add(n);
     }
     paint();
   }
