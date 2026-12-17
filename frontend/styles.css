@@ -511,3 +511,20 @@
   font-size: 11px; color: var(--muted); line-height: 1.2;
 }
 .cell.current .notes { color: rgba(255,255,255,.8); }
+
+/* ---- practice mode badge (both views) ---- */
+.practice-badge {
+  display: none;
+  align-items: center; gap: 10px;
+  background: #3a2f14; border: 1px solid #b9924a;
+  border-radius: 8px; padding: 8px 14px;
+  font-size: 14px; font-weight: 600; color: #ffcf6b;
+}
+.practice-badge.show { display: flex; }
+.practice-badge .off-btn {
+  background: #b9924a; color: #14161a; border: none; border-radius: 6px;
+  padding: 4px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.practice-badge.warn {
+  background: #3a1f22; border-color: #7a3b40; color: #ff9aa2;
+}

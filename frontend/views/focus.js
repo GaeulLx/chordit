@@ -12,6 +12,11 @@ window.FocusView = (() => {
 
     <div class="midi-row compact-slot" id="compactMidiSlot"></div>
 
+    <div class="practice-badge" id="focusPracticeBadge">
+      <span id="focusPracticeBadgeText">练习模式</span>
+      <button class="off-btn" id="focusPracticeBadgeOff">关闭</button>
+    </div>
+
     <div class="focus-stage">
       <div class="focus-current" id="focusCurrent">–</div>
       <div class="focus-notes" id="focusNotes"></div>
@@ -238,6 +243,27 @@ window.FocusView = (() => {
     loopInfoEl.textContent = fmtLoop();
   });
 
+  // ---- practice mode badge: always show why playback pauses -------------
+  const fBadge = $("focusPracticeBadge");
+  const fBadgeText = $("focusPracticeBadgeText");
+  $("focusPracticeBadgeOff").addEventListener("click", () => {
+    if (window.MidiPanel && window.MidiPanel.setPracticeMode) {
+      window.MidiPanel.setPracticeMode("off");
+    }
+  });
+  function refreshFocusBadge() {
+    const mp = window.MidiPanel;
+    const mode = mp && mp.getPracticeMode ? mp.getPracticeMode() : "off";
+    if (mode === "off") { fBadge.classList.remove("show", "warn"); return; }
+    fBadge.classList.add("show");
+    fBadge.classList.remove("warn");
+    fBadgeText.textContent = mode === "wait"
+      ? "练习模式：等待（弹对才继续）" : "练习模式：跟弹";
+  }
+  if (window.MidiPanel && window.MidiPanel.onPracticeModeChange) {
+    window.MidiPanel.onPracticeModeChange(refreshFocusBadge);
+  }
+
   // ---- view lifecycle ----
   return {
     el,
@@ -245,6 +271,7 @@ window.FocusView = (() => {
       active = true;
       if (App.player.parentElement !== playerSlot) playerSlot.appendChild(App.player);
       playerSlot.style.display = "none";  // native player hidden; we have our own controls
+      refreshFocusBadge();
       // compact MIDI control: shares the ONE MidiPanel connection
       if (window.MidiPanel && window.MidiPanel.mountCompactControl) {
         window.MidiPanel.mountCompactControl(compactMidiSlot);

@@ -309,7 +309,12 @@
   }
 
   // --- the single note on/off code path (also used by simulation clicks) ---
+  // set on ANY noteOn (real MIDI or on-screen keyboard): once true, wait
+  // mode may pause playback even without a connected device
+  let keyboardEverUsed = false;
+
   function noteOn(note) {
+    keyboardEverUsed = true;
     heldNotes.add(note);
     if (pedalDown) sustained.add(note);
     render();
@@ -558,6 +563,19 @@
     const segIdx = currentSegmentIdx();
 
     if (practice.mode === "wait") {
+      // gate: wait mode is useless without input -- if no MIDI device is
+      // connected AND nothing was ever pressed on the on-screen keyboard,
+      // do NOT pause playback; show a warning instead.
+      const hasInput = !!activeInput;
+      const hasUsedKeyboard = keyboardEverUsed;
+      if (!hasInput && !hasUsedKeyboard) {
+        if (!practice.noInputWarned) {
+          practice.noInputWarned = true;
+          status("未连接 MIDI，等待模式已暂停使用", "err");
+          updateBadges();
+        }
+        return;  // let playback continue
+      }
       if (segIdx !== practice.lastSegIdx) {
         practice.lastSegIdx = segIdx;
         if (segIdx >= 0) {
@@ -663,6 +681,39 @@
     }
   }
 
+  // ---- practice mode: public API + badge broadcast ---------------------------
+  // Session-scoped: always starts "off" on page load. localStorage only keeps
+  // the LAST USED mode as a convenience default for the selector display,
+  // but it is never auto-restored into the live state.
+  const practiceModeListeners = [];
+
+  function setPracticeMode(mode, opts = {}) {
+    if (mode !== "off" && mode !== "wait" && mode !== "along") mode = "off";
+    practice.mode = mode;
+    practice.noInputWarned = false;  // re-warn once per mode activation
+    if (!opts.silent) {
+      try { localStorage.setItem("midiPracticeMode", mode); } catch {}
+    }
+    // keep every mounted selector in sync
+    if (PANEL.practiceModeSel) PANEL.practiceModeSel.value = mode;
+    for (const c of compactControls) {
+      if (c.modeSel) c.modeSel.value = mode;
+    }
+    resetPracticeStats();
+    updatePracticeUI();
+    for (const fn of practiceModeListeners) fn(mode);
+  }
+
+  function getPracticeMode() { return practice.mode; }
+
+  function onPracticeModeChange(fn) { practiceModeListeners.push(fn); }
+
+  // ---- practice badge (both views show why playback pauses) ------------------
+  function updateBadges() {
+    const mode = practice.mode;
+    for (const fn of practiceModeListeners) fn(mode);
+  }
+
   function setupPracticeControls() {
     PANEL.practiceModeSel.value = practice.mode;
     PANEL.matchModeSel.value = practice.matchMode;
@@ -670,10 +721,7 @@
     PANEL.latencyVal.textContent = `${practice.latencyMs}ms`;
 
     PANEL.practiceModeSel.addEventListener("change", () => {
-      practice.mode = PANEL.practiceModeSel.value;
-      try { localStorage.setItem("midiPracticeMode", practice.mode); } catch {}
-      resetPracticeStats();
-      updatePracticeUI();
+      setPracticeMode(PANEL.practiceModeSel.value);
     });
     PANEL.matchModeSel.addEventListener("change", () => {
       practice.matchMode = PANEL.matchModeSel.value;
@@ -701,10 +749,12 @@
     });
   }
 
-  // restore persisted practice settings
+  // restore persisted practice settings -- EXCEPT the practice mode itself:
+  // wait/along always start OFF on page load (pausing playback unexpectedly
+  // is worse than remembering a mode). The stored value is only used as the
+  // default DISPLAYED option when the user opens the selector.
+  practice.mode = "off";
   try {
-    const pm = localStorage.getItem("midiPracticeMode");
-    if (pm === "wait" || pm === "along" || pm === "off") practice.mode = pm;
     const mm = localStorage.getItem("midiMatchMode");
     if (mm === "strict" || mm === "lenient") practice.matchMode = mm;
     const lat = parseInt(localStorage.getItem("midiLatency") || "0", 10);
@@ -919,6 +969,12 @@
       <span class="midi-status compact-device" style="min-width:120px"></span>
       <span class="midi-status compact-state"></span>
       <span class="midi-status compact-diag" style="font-size:11px;width:100%"></span>
+      <label class="glabel" style="margin-left:6px">练习模式</label>
+      <select class="pbtn compact-mode">
+        <option value="off">关闭</option>
+        <option value="wait">等待模式（弹对才继续）</option>
+        <option value="along">跟弹模式（边播边弹）</option>
+      </select>
       <label class="glabel" style="margin-left:6px">MIDI 延迟</label>
       <input class="compact-latency" type="range" min="-100" max="200" step="10">
       <span class="val compact-latency-val">0ms</span>`;
@@ -927,10 +983,17 @@
       deviceEl: container.querySelector(".compact-device"),
       statusEl: container.querySelector(".compact-state"),
       diagEl: container.querySelector(".compact-diag"),
+      modeSel: container.querySelector(".compact-mode"),
       latSlider: container.querySelector(".compact-latency"),
       latVal: container.querySelector(".compact-latency-val"),
     };
     compactControls.push(c);
+
+    // practice mode selector: SAME state, SAME localStorage as the panel
+    c.modeSel.value = practice.mode;
+    c.modeSel.addEventListener("change", () => {
+      setPracticeMode(c.modeSel.value);
+    });
 
     if (!midiSupported()) {
       c.connectBtn.disabled = true;
@@ -976,6 +1039,8 @@
     // shared keyboard factory + live held-notes (docked piano uses these)
     makeKeyboard,
     mountCompactControl,
+    setPracticeMode, getPracticeMode, onPracticeModeChange,
+    isConnected: () => !!activeInput,
     heldNoteSet: () => new Set([...heldNotes, ...sustained]),
     onNotesChanged: fn => { noteListeners.push(fn); },
   });

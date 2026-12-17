@@ -63,6 +63,11 @@ window.FullView = (() => {
         </div>
       </div>
 
+      <div class="practice-badge" id="practiceBadge">
+        <span id="practiceBadgeText">练习模式</span>
+        <button class="off-btn" id="practiceBadgeOff">关闭</button>
+      </div>
+
       <div id="grid"></div>
 
       <div id="dockSlot"></div>
@@ -570,6 +575,30 @@ window.FullView = (() => {
     resumeFollow();
   });
 
+  // ---- practice mode badge: always show why playback pauses -------------
+  const practiceBadge = $("practiceBadge");
+  const practiceBadgeText = $("practiceBadgeText");
+  $("practiceBadgeOff").addEventListener("click", () => {
+    if (window.MidiPanel && window.MidiPanel.setPracticeMode) {
+      window.MidiPanel.setPracticeMode("off");
+    }
+  });
+  function refreshPracticeBadge() {
+    const mp = window.MidiPanel;
+    const mode = mp && mp.getPracticeMode ? mp.getPracticeMode() : "off";
+    if (mode === "off") {
+      practiceBadge.classList.remove("show", "warn");
+      return;
+    }
+    practiceBadge.classList.add("show");
+    practiceBadge.classList.remove("warn");
+    practiceBadgeText.textContent = mode === "wait"
+      ? "练习模式：等待（弹对才继续）" : "练习模式：跟弹";
+  }
+  if (window.MidiPanel && window.MidiPanel.onPracticeModeChange) {
+    window.MidiPanel.onPracticeModeChange(refreshPracticeBadge);
+  }
+
   // ---- view lifecycle ----
   let dockRegistered = false, pianoBtn = null;
   const dockSlot = $("dockSlot");
@@ -582,6 +611,7 @@ window.FullView = (() => {
       if (window.MidiPanel && window.MidiPanel.init) {
         window.MidiPanel.init(document.getElementById("midiPanel"));
       }
+      refreshPracticeBadge();
       if (!active) {
         active = true;
         // move the shared audio element into this view (keeps playing)
