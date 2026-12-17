@@ -142,16 +142,6 @@ async def index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
-@app.get("/midi.js")
-async def midi_js() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "midi.js", media_type="text/javascript")
-
-
-@app.get("/diagrams.js")
-async def diagrams_js() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "diagrams.js", media_type="text/javascript")
-
-
 # ---------------------------------------------------------------------------
 # YouTube
 # ---------------------------------------------------------------------------
@@ -314,3 +304,32 @@ async def delete_library_song(song_id: str) -> JSONResponse:
         raise HTTPException(status_code=404, detail="歌曲不在曲库中")
     library.delete_song(song_id)
     return JSONResponse({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Static frontend files (registered LAST so the catch-all never shadows API routes)
+# ---------------------------------------------------------------------------
+
+_STATIC_FILES = {
+    "/styles.css": ("styles.css", "text/css"),
+    "/midi.js": ("midi.js", "text/javascript"),
+    "/diagrams.js": ("diagrams.js", "text/javascript"),
+    "/state.js": ("state.js", "text/javascript"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/views/home.js": ("views/home.js", "text/javascript"),
+    "/views/full.js": ("views/full.js", "text/javascript"),
+    "/views/focus.js": ("views/focus.js", "text/javascript"),
+}
+
+
+@app.get("/{filename:path}")
+async def static_file(filename: str) -> FileResponse:
+    """Serve the frontend's static JS/CSS files (no build step)."""
+    entry = _STATIC_FILES.get("/" + filename)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    rel, media = entry
+    path = FRONTEND_DIR / rel
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="文件不存在")
+    return FileResponse(path, media_type=media)
